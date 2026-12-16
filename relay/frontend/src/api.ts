@@ -154,4 +154,5 @@ export type AdminUser = {
   createdAt: string;
   lastLoginAt: string | null;
   apiKeys: number;
+  inviteLabel: string | null;
 };
