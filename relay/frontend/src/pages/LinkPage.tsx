@@ -10,6 +10,8 @@ export function LinkPage({ kind }: { kind: "invite" | "reset" }) {
   const navigate = useNavigate();
   const [state, setState] = useState<"checking" | "ok" | "invalid">("checking");
   const [resetFor, setResetFor] = useState<string | null>(null);
+  const [passwordRequired, setPasswordRequired] = useState(false);
+  const [invitePassword, setInvitePassword] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
@@ -21,10 +23,11 @@ export function LinkPage({ kind }: { kind: "invite" | "reset" }) {
       return;
     }
     api
-      .post<{ kind: string; username: string | null }>("/mgmt/auth/link/check", { token })
+      .post<{ kind: string; username: string | null; passwordRequired?: boolean }>("/mgmt/auth/link/check", { token })
       .then((r) => {
         setState(r.kind === kind ? "ok" : "invalid");
         setResetFor(r.username);
+        setPasswordRequired(!!r.passwordRequired);
       })
       .catch(() => setState("invalid"));
   }, [token, kind]);
@@ -52,7 +55,12 @@ export function LinkPage({ kind }: { kind: "invite" | "reset" }) {
           try {
             const res =
               kind === "invite"
-                ? await api.post<Session>("/mgmt/auth/invite/redeem", { token, username, password })
+                ? await api.post<Session>("/mgmt/auth/invite/redeem", {
+                    token,
+                    username,
+                    password,
+                    invitePassword: passwordRequired ? invitePassword : undefined,
+                  })
                 : await api.post<Session>("/mgmt/auth/reset/redeem", { token, password });
             history.replaceState(null, "", "/");
             if ("accessToken" in res) applySession(res);
@@ -62,6 +70,20 @@ export function LinkPage({ kind }: { kind: "invite" | "reset" }) {
           }
         }}
       >
+        {kind === "invite" && passwordRequired && (
+          <div>
+            <label className="label" htmlFor="ip">Invite password</label>
+            <input
+              id="ip"
+              className="input"
+              type="password"
+              autoComplete="off"
+              value={invitePassword}
+              onChange={(e) => setInvitePassword(e.target.value)}
+            />
+            <p className="mt-1 text-xs text-slate-500">This invite is protected. The admin gave you the password separately.</p>
+          </div>
+        )}
         {kind === "invite" ? (
           <div>
             <label className="label" htmlFor="u">Username</label>
@@ -83,7 +105,7 @@ export function LinkPage({ kind }: { kind: "invite" | "reset" }) {
           <input id="r" className="input" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
         </div>
         <ErrorNote error={error} />
-        <button className="btn-primary w-full justify-center" disabled={!password || (kind === "invite" && !username)}>
+        <button className="btn-primary w-full justify-center" disabled={!password || (kind === "invite" && (!username || (passwordRequired && !invitePassword)))}>
           {kind === "invite" ? "Create account" : "Set password"}
         </button>
       </form>

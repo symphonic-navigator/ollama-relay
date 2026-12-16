@@ -98,11 +98,18 @@ public static partial class AuthEndpoints
                 username = (await store.Users.Find(u => u.Id == uid).FirstOrDefaultAsync())?.Username;
             }
 
-            return Results.Ok(new { kind = link.Kind == InviteKind.Invite ? "invite" : "reset", username });
+            // The label and the granted aliases are the admin's notes; the invitee only learns whether a password is needed.
+            return Results.Ok(new
+            {
+                kind = link.Kind == InviteKind.Invite ? "invite" : "reset",
+                username,
+                passwordRequired = link.PasswordHash is not null,
+            });
         });
 
         g.MapPost("/invite/redeem", async (RedeemInviteRequest req, HttpContext http, MongoStore store,
-            PasswordHasher hasher, Sessions sessions, Limiters limiters, AuditService audit) =>
+            PasswordHasher hasher, Sessions sessions, Limiters limiters, AuditService audit,
+            ILogger<Sessions> log) =>
         {
             var ip = Ip(http);
             if (limiters.RedeemByIp.IsBlocked(ip))
@@ -115,6 +122,23 @@ public static partial class AuthEndpoints
             {
                 limiters.RedeemByIp.RecordFailure(ip);
                 return Results.Json(new { error = "This link is invalid or has expired." }, statusCode: 404);
+            }
+
+            if (link.PasswordHash is not null)
+            {
+                var linkKey = link.Id.ToString();
+                if (limiters.InvitePasswordByLink.IsBlocked(linkKey))
+                {
+                    return Results.Json(new { error = "Too many attempts. Try again later." }, statusCode: 429);
+                }
+
+                if (!hasher.Verify(req.InvitePassword ?? "", link.PasswordHash))
+                {
+                    limiters.RedeemByIp.RecordFailure(ip);
+                    limiters.InvitePasswordByLink.RecordFailure(linkKey);
+                    log.LogWarning("security: wrong invite password from {Ip}", ip);
+                    return Results.Json(new { error = "Wrong invite password." }, statusCode: 403);
+                }
             }
 
             var username = req.Username?.Trim();
@@ -163,8 +187,10 @@ public static partial class AuthEndpoints
                 return Results.Json(new { error = "This username is taken." }, statusCode: 409);
             }
 
-            await audit.WriteAsync(new Actor(user.Id, user.Username), "user.invite_redeemed", "user",
-                user.Id.ToString(), user.Username);
+            var actor = new Actor(user.Id, user.Username);
+            await audit.WriteAsync(actor, "user.invite_redeemed", "user", user.Id.ToString(),
+                link.Label is null ? user.Username : $"{user.Username} ({link.Label})");
+            await ApplyInviteGrantsAsync(store, audit, actor, user, link.GrantAliases);
             var access = await sessions.StartAsync(http, user);
             return Results.Ok(new SessionResponse(access, Views.Of(user)));
         });
@@ -219,6 +245,33 @@ public static partial class AuthEndpoints
             var access = await sessions.StartAsync(http, user);
             return Results.Ok(new SessionResponse(access, Views.Of(user)));
         });
+    }
+
+    /// <summary>
+    /// Grants every publication of each alias the invite names, as published at redemption time.
+    /// Aliases unpublished since the invite was created are skipped.
+    /// </summary>
+    private static async Task ApplyInviteGrantsAsync(MongoStore store, AuditService audit, Actor actor, UserDoc user,
+        IReadOnlyCollection<string> aliases)
+    {
+        if (aliases.Count == 0)
+        {
+            return;
+        }
+
+        var pubs = await store.Publications.Find(p => aliases.Contains(p.Alias)).ToListAsync();
+        foreach (var pub in pubs)
+        {
+            await store.Grants.UpdateOneAsync(x => x.UserId == user.Id && x.PublicationId == pub.Id,
+                Builders<GrantDoc>.Update.SetOnInsert(x => x.CreatedAt, DateTime.UtcNow),
+                new UpdateOptions { IsUpsert = true });
+        }
+
+        foreach (var alias in pubs.Select(p => p.Alias).Distinct().Order(StringComparer.Ordinal))
+        {
+            await audit.WriteAsync(actor, "grant.added_by_invite", "user", user.Id.ToString(),
+                $"{user.Username}: {alias}");
+        }
     }
 
     private static async Task<InviteDoc?> FindLinkAsync(MongoStore store, string? token)

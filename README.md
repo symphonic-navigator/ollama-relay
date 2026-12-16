@@ -35,7 +35,8 @@ cost security.
 - **Both dialects.** Ollama native (`/api/*`) and OpenAI compatible (`/v1/*`), streaming included.
   Clients only ever see aliases.
 - **Invite only.** The admin creates invite links; users pick their own username and password and create
-  as many API keys as they like.
+  as many API keys as they like. An invite can carry a label (who it is for, admins only), the aliases the
+  new account is granted on sign-up, and an optional invite password.
 - **Load and usage.** Live view of nodes, loaded models and running streams; usage per user, model and node
   over time. Metadata only.
 - **No content, structurally.** Prompts and completions exist only in memory while a call runs. They are
@@ -209,6 +210,11 @@ Behaviour worth knowing:
   the whole session. Password change, disable and reset end all sessions.
 - API keys work only on `/api` and `/v1`, never on the management API.
 - Logins, invite redemption and failed API key attempts are rate limited per IP.
+- Invite passwords are optional and stored as argon2id hashes. Wrong guesses count towards the per-IP limit
+  and lock the link for 15 minutes after 5 misses. Send the password over a different channel than the link.
+  The invitee sees neither the label nor the granted aliases before signing up.
+- Aliases granted by an invite are resolved when the invite is redeemed: the user gets every node that
+  publishes the alias at that moment. Aliases unpublished in the meantime are skipped.
 - Forgotten passwords: the admin creates a reset link in **Users** (single use, 72 h). API keys stay valid.
 - Deleting a user removes the account, keys, grants and sessions. Usage history stays and is shown as
   "deleted user (name)".

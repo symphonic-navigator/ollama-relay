@@ -106,6 +106,87 @@ public sealed class ManagementTests(MongoFixture mongo) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Invite_label_and_grants_are_applied_on_redemption()
+    {
+        await _stack.StartNodeAsync();
+        await _stack.PublishAsync("fake-model:7b", "lit-writer");
+        await _stack.PublishAsync("fake-slow:1b", "slowpoke");
+
+        await _stack.PostJson("/mgmt/admin/invites", new { aliases = new[] { "no-such-alias" } }, _stack.AdminToken,
+            expect: 400);
+        await _stack.PostJson("/mgmt/admin/invites", new { label = new string('x', 81) }, _stack.AdminToken,
+            expect: 400);
+
+        var invite = await _stack.PostJson("/mgmt/admin/invites",
+            new { label = "  Ida from the book club  ", aliases = new[] { "lit-writer", "lit-writer" } },
+            _stack.AdminToken);
+        var token = ((string)invite["link"]!).Split('#')[1];
+
+        var listed = (await _stack.GetJson("/mgmt/admin/invites", _stack.AdminToken))[0]!;
+        Assert.Equal("Ida from the book club", (string?)listed["label"]);
+        Assert.Equal(["lit-writer"], listed["aliases"]!.AsArray().Select(a => (string)a!));
+        Assert.False((bool)listed["hasPassword"]!);
+
+        // The invitee never sees the admin's notes.
+        var check = await _stack.PostJson("/mgmt/auth/link/check", new { token });
+        Assert.False((bool)check["passwordRequired"]!);
+        Assert.Null(check["label"]);
+        Assert.Null(check["aliases"]);
+
+        var session = await _stack.PostJson("/mgmt/auth/invite/redeem",
+            new { token, username = "ida", password = "long-enough-pass" });
+        var access = (string)session["accessToken"]!;
+        var models = (await _stack.GetJson("/mgmt/me/models", access)).AsArray();
+        Assert.Equal(["lit-writer"], models.Select(m => (string)m!["alias"]!));
+
+        var users = (await _stack.GetJson("/mgmt/admin/users", _stack.AdminToken)).AsArray();
+        Assert.Equal("Ida from the book club",
+            (string?)users.Single(u => (string)u!["username"]! == "ida")!["inviteLabel"]);
+        Assert.True(await _stack.Store.Audit.Find(a => a.Action == "grant.added_by_invite").AnyAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Invite_password_is_hashed_and_required()
+    {
+        await _stack.PostJson("/mgmt/admin/invites", new { password = "short" }, _stack.AdminToken, expect: 400);
+        var invite = await _stack.PostJson("/mgmt/admin/invites", new { password = "open-sesame" }, _stack.AdminToken);
+        var token = ((string)invite["link"]!).Split('#')[1];
+
+        var stored = await _stack.Store.Invites.Find(FilterDefinition<Relay.Data.InviteDoc>.Empty).FirstAsync(Ct);
+        Assert.StartsWith("$argon2id$", stored.PasswordHash);
+        Assert.DoesNotContain("open-sesame", stored.ToBsonDocument().ToJson());
+        Assert.True((bool)(await _stack.GetJson("/mgmt/admin/invites", _stack.AdminToken))[0]!["hasPassword"]!);
+
+        var check = await _stack.PostJson("/mgmt/auth/link/check", new { token });
+        Assert.True((bool)check["passwordRequired"]!);
+
+        await _stack.PostJson("/mgmt/auth/invite/redeem",
+            new { token, username = "jack", password = "long-enough-pass" }, expect: 403);
+        await _stack.PostJson("/mgmt/auth/invite/redeem",
+            new { token, username = "jack", password = "long-enough-pass", invitePassword = "wrong-guess" },
+            expect: 403);
+        await _stack.PostJson("/mgmt/auth/invite/redeem",
+            new { token, username = "jack", password = "long-enough-pass", invitePassword = "open-sesame" });
+    }
+
+    [Fact]
+    public async Task Invite_password_guesses_are_limited_per_link()
+    {
+        var invite = await _stack.PostJson("/mgmt/admin/invites", new { password = "open-sesame" }, _stack.AdminToken);
+        var token = ((string)invite["link"]!).Split('#')[1];
+        for (var i = 0; i < 5; i++)
+        {
+            await _stack.PostJson("/mgmt/auth/invite/redeem",
+                new { token, username = "kim", password = "long-enough-pass", invitePassword = $"guess-{i}xx" },
+                expect: 403);
+        }
+
+        await _stack.PostJson("/mgmt/auth/invite/redeem",
+            new { token, username = "kim", password = "long-enough-pass", invitePassword = "open-sesame" },
+            expect: 429);
+    }
+
+    [Fact]
     public async Task Reset_link_sets_password_and_ends_sessions()
     {
         var user = await _stack.CreateUserAsync("frank");
