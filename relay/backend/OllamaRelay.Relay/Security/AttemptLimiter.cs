@@ -73,6 +73,7 @@ public sealed class Limiters
     public AttemptLimiter LoginByIp { get; } = new(20, TimeSpan.FromMinutes(10));
     public AttemptLimiter LoginByUser { get; } = new(10, TimeSpan.FromMinutes(10));
     public AttemptLimiter RedeemByIp { get; } = new(10, TimeSpan.FromMinutes(10));
+    public AttemptLimiter InvitePasswordByLink { get; } = new(5, TimeSpan.FromMinutes(15));
     public AttemptLimiter ApiKeyByIp { get; } = new(30, TimeSpan.FromMinutes(5));
     public AttemptLimiter NodeTokenByIp { get; } = new(20, TimeSpan.FromMinutes(5));
 }

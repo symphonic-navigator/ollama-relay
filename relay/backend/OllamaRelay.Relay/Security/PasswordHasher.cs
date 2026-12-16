@@ -29,6 +29,12 @@ public sealed class PasswordHasher(RelayOptions options)
 
     public bool Verify(string password, string encoded)
     {
+        // argon2 rejects an empty input outright; an empty password never matches anything.
+        if (string.IsNullOrEmpty(password) || password.Length > MaxLength)
+        {
+            return false;
+        }
+
         var parts = encoded.Split('$');
         if (parts.Length != 6 || parts[1] != "argon2id")
         {

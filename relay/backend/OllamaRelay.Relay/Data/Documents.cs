@@ -39,6 +39,16 @@ public sealed class InviteDoc
     public ObjectId? UserId { get; set; }
 
     public bool GrantAdmin { get; set; }
+
+    /// <summary>Invites only: admin-chosen note, such as who the link is for. Never shown to the invitee.</summary>
+    public string? Label { get; set; }
+
+    /// <summary>Invites only: aliases granted to the new account when the invite is redeemed.</summary>
+    public List<string> GrantAliases { get; set; } = [];
+
+    /// <summary>Invites only: optional argon2id hash of a password the invitee must give to redeem the link.</summary>
+    public string? PasswordHash { get; set; }
+
     public ObjectId CreatedBy { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime ExpiresAt { get; set; }

@@ -11,7 +11,7 @@ public sealed record SessionResponse(string AccessToken, UserView User);
 
 public sealed record TokenRequest(string? Token);
 
-public sealed record RedeemInviteRequest(string? Token, string? Username, string? Password);
+public sealed record RedeemInviteRequest(string? Token, string? Username, string? Password, string? InvitePassword);
 
 public sealed record RedeemResetRequest(string? Token, string? Password);
 
@@ -29,7 +29,7 @@ public sealed record UpdatePublicationRequest(string? Alias);
 
 public sealed record UpdateUserRequest(bool? Disabled, bool? IsAdmin);
 
-public sealed record CreateInviteRequest(bool? Admin);
+public sealed record CreateInviteRequest(bool? Admin, string? Label, List<string>? Aliases, string? Password);
 
 public sealed record SetGrantRequest(string? UserId, string? Alias, string? PublicationId, bool Granted);
 

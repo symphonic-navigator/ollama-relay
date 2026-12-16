@@ -39,7 +39,8 @@ cost security.
   llmster node emulates Ollama's native API, so clients cannot tell the two apart and one alias can pool nodes
   of both kinds. See [llmster nodes](#llmster-nodes).
 - **Invite only.** The admin creates invite links; users pick their own username and password and create
-  as many API keys as they like.
+  as many API keys as they like. An invite can carry a label (who it is for, admins only), the aliases the
+  new account is granted on sign-up, and an optional invite password.
 - **Load and usage.** Live view of nodes, loaded models and running streams; usage per user, model and node
   over time. Metadata only.
 - **No content, structurally.** Prompts and completions exist only in memory while a call runs. They are
@@ -136,7 +137,7 @@ forces a password change at the next login. The action is written to the audit l
    ```
 
 **Rootless Podman as a systemd user service (Quadlet):** `deploy/node/ollama-relay-node.container` starts the
-agent at boot and keeps it on the latest image.
+agent at boot and keeps it on the latest release.
 
 ```sh
 mkdir -p ~/.config/ollama-relay-node ~/.config/containers/systemd
@@ -146,7 +147,7 @@ cp deploy/node/ollama-relay-node.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user start ollama-relay-node
 sudo loginctl enable-linger "$USER"                     # run without a login session
-systemctl --user enable --now podman-auto-update.timer  # pull new :latest images nightly
+systemctl --user enable --now podman-auto-update.timer  # pull the newest release (:latest) nightly
 journalctl --user -u ollama-relay-node -f
 ```
 
@@ -261,6 +262,11 @@ Behaviour worth knowing:
   the whole session. Password change, disable and reset end all sessions.
 - API keys work only on `/api` and `/v1`, never on the management API.
 - Logins, invite redemption and failed API key attempts are rate limited per IP.
+- Invite passwords are optional and stored as argon2id hashes. Wrong guesses count towards the per-IP limit
+  and lock the link for 15 minutes after 5 misses. Send the password over a different channel than the link.
+  The invitee sees neither the label nor the granted aliases before signing up.
+- Aliases granted by an invite are resolved when the invite is redeemed: the user gets every node that
+  publishes the alias at that moment. Aliases unpublished in the meantime are skipped.
 - Forgotten passwords: the admin creates a reset link in **Users** (single use, 72 h). API keys stay valid.
 - Deleting a user removes the account, keys, grants and sessions. Usage history stays and is shown as
   "deleted user (name)".
@@ -294,7 +300,20 @@ propagation, queue timeout, node reconnect, immediate revocation and the no-cont
 
 CI (`.github/workflows/ci.yml`) builds and tests every push and pull request, and publishes multi-arch
 images (`linux/amd64`, `linux/arm64`) to `ghcr.io/symphonic-navigator/ollama-relay` and
-`ghcr.io/symphonic-navigator/ollama-relay-node` from the default branch and from `v*` tags. Both builds also move `:latest`, so `latest` is always the newest build.
+`ghcr.io/symphonic-navigator/ollama-relay-node`:
+
+| Trigger | Image tags |
+| --- | --- |
+| Push to `master` | `:edge`, `:sha-<short>` |
+| Release tag `v1.2.3` | `:1.2.3`, `:1.2`, `:1`, `:latest`, `:sha-<short>` |
+| Pre-release tag `v1.2.3-rc.1` | `:1.2.3-rc.1`, `:sha-<short>` |
+
+`:latest` is always the newest release, never an unreleased build. Image tags carry no `v` prefix.
+To release, bump `<Version>` in `Directory.Build.props`, merge, then tag the merge commit:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
 
 The relay ⇄ node wire protocol is specified in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 

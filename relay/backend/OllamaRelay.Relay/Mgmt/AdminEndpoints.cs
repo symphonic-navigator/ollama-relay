@@ -21,6 +21,9 @@ public static class AdminEndpoints
         MapUsage(g);
     }
 
+    public const int InviteLabelMaxLength = 80;
+    public const int InvitePasswordMinLength = 8;
+
     private static IResult Bad(string error) => Results.Json(new { error }, statusCode: 400);
 
     // ---------------------------------------------------------------- nodes
@@ -421,10 +424,14 @@ public static class AdminEndpoints
             var keyCounts = (await store.ApiKeys.Aggregate()
                     .Group(k => k.UserId, grp => new { UserId = grp.Key, Count = grp.Count() }).ToListAsync())
                 .ToDictionary(x => x.UserId, x => x.Count);
+            var invitedAs = (await store.Invites.Find(i => i.Kind == InviteKind.Invite && i.UsedBy != null
+                    && i.Label != null).ToListAsync())
+                .GroupBy(i => i.UsedBy!.Value).ToDictionary(grp => grp.Key, grp => grp.First().Label);
             return Results.Ok(users.Select(u => new
             {
                 id = u.Id.ToString(),
                 u.Username,
+                inviteLabel = invitedAs.GetValueOrDefault(u.Id),
                 u.IsAdmin,
                 u.Disabled,
                 u.MustChangePassword,
@@ -556,16 +563,51 @@ public static class AdminEndpoints
                 i.UsedAt,
                 usedBy = i.UsedBy is { } ub ? users.GetValueOrDefault(ub, "deleted user") : null,
                 admin = i.GrantAdmin,
+                i.Label,
+                aliases = i.GrantAliases,
+                hasPassword = i.PasswordHash is not null,
                 status = i.UsedAt is not null ? "used" : i.ExpiresAt < DateTime.UtcNow ? "expired" : "open",
             }));
         });
 
         g.MapPost("/invites", async (CreateInviteRequest req, ClaimsPrincipal principal, MongoStore store,
-            AuditService audit) =>
+            PasswordHasher hasher, AuditService audit) =>
         {
+            var label = string.IsNullOrWhiteSpace(req.Label) ? null : req.Label.Trim();
+            if (label is { Length: > InviteLabelMaxLength })
+            {
+                return Bad($"Label must be at most {InviteLabelMaxLength} characters.");
+            }
+
+            var aliases = (req.Aliases ?? []).Select(a => (a ?? "").Trim()).Where(a => a.Length > 0)
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            if (aliases.Count > 0)
+            {
+                var known = (await store.Publications.Find(p => aliases.Contains(p.Alias)).ToListAsync())
+                    .Select(p => p.Alias).ToHashSet(StringComparer.Ordinal);
+                if (aliases.FirstOrDefault(a => !known.Contains(a)) is { } unknown)
+                {
+                    return Bad($"Unknown alias: {unknown}.");
+                }
+            }
+
+            string? passwordHash = null;
+            if (!string.IsNullOrEmpty(req.Password))
+            {
+                if (req.Password.Length is < InvitePasswordMinLength or > PasswordHasher.MaxLength)
+                {
+                    return Bad($"Invite password must be {InvitePasswordMinLength} to {PasswordHasher.MaxLength} characters.");
+                }
+
+                passwordHash = hasher.Hash(req.Password);
+            }
+
             var (token, doc) = NewLink(InviteKind.Invite, principal, null, req.Admin == true);
+            doc.Label = label;
+            doc.GrantAliases = aliases;
+            doc.PasswordHash = passwordHash;
             await store.Invites.InsertOneAsync(doc);
-            await audit.WriteAsync(Actor.From(principal), "invite.created", "invite", doc.Id.ToString());
+            await audit.WriteAsync(Actor.From(principal), "invite.created", "invite", doc.Id.ToString(), label);
             return Results.Ok(new { link = $"{options.PublicBaseUrl}/invite#{token}", expiresAt = doc.ExpiresAt });
         });
 
@@ -577,13 +619,14 @@ public static class AdminEndpoints
                 return Results.NotFound();
             }
 
-            var result = await store.Invites.DeleteOneAsync(i => i.Id == inviteId && i.UsedAt == null);
-            if (result.DeletedCount == 0)
+            var invite = await store.Invites.FindOneAndDeleteAsync(i =>
+                i.Id == inviteId && i.Kind == InviteKind.Invite && i.UsedAt == null);
+            if (invite is null)
             {
                 return Results.NotFound();
             }
 
-            await audit.WriteAsync(Actor.From(principal), "invite.revoked", "invite", id);
+            await audit.WriteAsync(Actor.From(principal), "invite.revoked", "invite", id, invite.Label);
             return Results.NoContent();
         });
 
