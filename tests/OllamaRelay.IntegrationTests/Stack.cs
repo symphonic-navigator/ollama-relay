@@ -31,6 +31,11 @@ public sealed class Stack : IAsyncDisposable
     public string? NodeToken { get; private set; }
     public NodeAgent? Agent { get; private set; }
 
+    /// <summary>Set by <see cref="UseLlmsterAsync"/>: the node agent then serves llmster instead of Ollama.</summary>
+    public FakeLlmster? Llmster { get; private set; }
+
+    public async Task UseLlmsterAsync() => Llmster = await FakeLlmster.StartAsync();
+
     public string Errors() => string.Join('\n', RelayLogs.Lines.Where(l => l.StartsWith("Error", StringComparison.Ordinal)));
 
     public MongoStore Store => Relay.Services.GetRequiredService<MongoStore>();
@@ -156,12 +161,14 @@ public sealed class Stack : IAsyncDisposable
         {
             RelayUrl = NodeOptions.NormalizeRelayUrl(new Uri(BaseUrl.ToString().Replace("http://", "ws://"))),
             NodeToken = NodeToken!,
-            OllamaUrl = Ollama.Url,
+            Backend = Llmster is null ? BackendKinds.Ollama : BackendKinds.Llmster,
+            BackendUrl = Llmster?.Url ?? Ollama.Url,
             MinBackoff = TimeSpan.FromMilliseconds(100),
             MaxBackoff = TimeSpan.FromMilliseconds(500),
         };
-        var http = new HttpClient { BaseAddress = Ollama.Url, Timeout = Timeout.InfiniteTimeSpan };
-        Agent = new NodeAgent(options, new OllamaClient(http), factory.CreateLogger<NodeAgent>());
+        var http = new HttpClient { BaseAddress = options.BackendUrl, Timeout = Timeout.InfiniteTimeSpan };
+        IInferenceBackend backend = Llmster is null ? new OllamaBackend(http) : new LlmsterBackend(http, null);
+        Agent = new NodeAgent(options, backend, factory.CreateLogger<NodeAgent>());
         _nodeCts = new CancellationTokenSource();
         _nodeTask = Agent.RunAsync(_nodeCts.Token);
     }
@@ -234,6 +241,11 @@ public sealed class Stack : IAsyncDisposable
         await Relay.StopAsync();
         await Relay.DisposeAsync();
         await Ollama.DisposeAsync();
+        if (Llmster is not null)
+        {
+            await Llmster.DisposeAsync();
+        }
+
         Http.Dispose();
         await new MongoClient(MongoUrl).DropDatabaseAsync(Database);
     }

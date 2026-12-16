@@ -29,13 +29,19 @@ public sealed record HelloMessage(int ProtocolVersion, string AgentVersion);
 
 public sealed record HelloAckMessage(int ProtocolVersion, string NodeName, int HeartbeatIntervalSeconds);
 
+/// <summary>
+/// Node status. <see cref="OllamaVersion"/> and <see cref="OllamaReachable"/> describe the node's backend,
+/// whatever its kind; the names stay for wire compatibility. <see cref="Backend"/> is <c>ollama</c> or
+/// <c>llmster</c>; absent from older agents, which only know Ollama.
+/// </summary>
 public sealed record HeartbeatMessage(
     string? OllamaVersion,
     bool OllamaReachable,
     IReadOnlyList<LocalModel> Models,
     IReadOnlyList<LoadedModel> Loaded,
     int ActiveStreams,
-    HostStats? Host);
+    HostStats? Host,
+    string? Backend = null);
 
 public sealed record LocalModel(
     string Name,

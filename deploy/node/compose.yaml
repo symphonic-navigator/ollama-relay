@@ -1,5 +1,5 @@
-# ollama-relay node agent next to Ollama in the homelab. Needs no inbound port.
-# Host networking lets the agent reach Ollama on 127.0.0.1:11434, Ollama's default.
+# ollama-relay node agent next to Ollama or llmster in the homelab. Needs no inbound port.
+# Host networking lets the agent reach Ollama on 127.0.0.1:11434 (or llmster on 127.0.0.1:1234), the defaults.
 
 services:
   node:

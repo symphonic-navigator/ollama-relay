@@ -8,7 +8,17 @@ public sealed class NodeOptions
 
     public required string NodeToken { get; init; }
 
-    public Uri OllamaUrl { get; init; } = new("http://127.0.0.1:11434");
+    public const string DefaultOllamaUrl = "http://127.0.0.1:11434";
+    public const string DefaultLlmsterUrl = "http://127.0.0.1:1234";
+
+    /// <summary><see cref="BackendKinds.Ollama"/> or <see cref="BackendKinds.Llmster"/>.</summary>
+    public string Backend { get; init; } = BackendKinds.Ollama;
+
+    /// <summary>Base URL of the backend: OLLAMA_URL or LLMSTER_URL, depending on <see cref="Backend"/>.</summary>
+    public Uri BackendUrl { get; init; } = new(DefaultOllamaUrl);
+
+    /// <summary>LM Studio API token, if "Require Authentication" is on. Only ever sent to the backend.</summary>
+    public string? LlmsterApiToken { get; init; }
 
     /// <summary>Upper bound for a buffered request body. The relay enforces its own, smaller limit.</summary>
     public int MaxRequestBodyBytes { get; init; } = 64 * 1024 * 1024;
@@ -35,12 +45,24 @@ public sealed class NodeOptions
         var insecure = string.Equals(config["RELAY_ALLOW_INSECURE"], "true", StringComparison.OrdinalIgnoreCase);
         Validate(relayUri, insecure);
 
-        var ollama = config["OLLAMA_URL"];
+        var backend = string.IsNullOrWhiteSpace(config["BACKEND"])
+            ? BackendKinds.Ollama
+            : config["BACKEND"]!.Trim().ToLowerInvariant();
+        var (urlKey, defaultUrl) = backend switch
+        {
+            BackendKinds.Ollama => ("OLLAMA_URL", DefaultOllamaUrl),
+            BackendKinds.Llmster => ("LLMSTER_URL", DefaultLlmsterUrl),
+            _ => throw new InvalidOperationException("BACKEND must be 'ollama' or 'llmster'"),
+        };
+        var url = config[urlKey];
+        var apiToken = config["LLMSTER_API_TOKEN"];
         return new NodeOptions
         {
             RelayUrl = NormalizeRelayUrl(relayUri),
             NodeToken = token.Trim(),
-            OllamaUrl = string.IsNullOrWhiteSpace(ollama) ? new Uri("http://127.0.0.1:11434") : new Uri(ollama),
+            Backend = backend,
+            BackendUrl = new Uri(string.IsNullOrWhiteSpace(url) ? defaultUrl : url),
+            LlmsterApiToken = string.IsNullOrWhiteSpace(apiToken) ? null : apiToken.Trim(),
         };
     }
 

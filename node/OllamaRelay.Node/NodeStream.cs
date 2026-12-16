@@ -1,12 +1,11 @@
 using System.Buffers;
 using System.Diagnostics;
-using System.Net.Http.Headers;
 using OllamaRelay.Protocol;
 
 namespace OllamaRelay.Node;
 
 /// <summary>
-/// One multiplexed request. Buffers the request body in memory, calls the local Ollama and
+/// One multiplexed request. Buffers the request body in memory, calls the local backend and
 /// streams the response back. Bodies are never logged.
 /// </summary>
 internal sealed class NodeStream : IDisposable
@@ -14,19 +13,19 @@ internal sealed class NodeStream : IDisposable
     private readonly uint _id;
     private readonly RequestHeadMessage _head;
     private readonly FrameSocket _socket;
-    private readonly OllamaClient _ollama;
+    private readonly IInferenceBackend _backend;
     private readonly ILogger _logger;
     private readonly int _maxBody;
     private readonly CancellationTokenSource _cts;
     private ArrayBufferWriter<byte>? _body = new();
 
-    public NodeStream(uint id, RequestHeadMessage head, FrameSocket socket, OllamaClient ollama, ILogger logger,
+    public NodeStream(uint id, RequestHeadMessage head, FrameSocket socket, IInferenceBackend backend, ILogger logger,
         int maxBody, CancellationToken connectionToken)
     {
         _id = id;
         _head = head;
         _socket = socket;
-        _ollama = ollama;
+        _backend = backend;
         _logger = logger;
         _maxBody = maxBody;
         _cts = CancellationTokenSource.CreateLinkedTokenSource(connectionToken);
@@ -76,17 +75,10 @@ internal sealed class NodeStream : IDisposable
             var body = _body?.WrittenMemory.ToArray() ?? [];
             ClearBody();
 
-            using var request = new HttpRequestMessage(new HttpMethod(_head.Method), _head.Path);
-            var content = new ByteArrayContent(body);
-            content.Headers.ContentType = MediaTypeHeaderValue.TryParse(_head.ContentType, out var ct)
-                ? ct
-                : new MediaTypeHeaderValue("application/json");
-            request.Content = content;
-
             HttpResponseMessage response;
             try
             {
-                response = await _ollama.Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
+                response = await _backend.SendAsync(_head.Method, _head.Path, _head.ContentType, body, token)
                     .ConfigureAwait(false);
             }
             catch (HttpRequestException)

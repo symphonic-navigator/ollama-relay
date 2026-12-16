@@ -48,8 +48,8 @@ public sealed class NodeAgentTests
         {
             RelayUrl = new Uri(relay.Urls.First().Replace("http://", "ws://") + "/node/connect"),
             NodeToken = "orn_test",
-            OllamaUrl = ollama.Url,
-        }, new OllamaClient(new HttpClient { BaseAddress = ollama.Url }),
+            BackendUrl = ollama.Url,
+        }, new OllamaBackend(new HttpClient { BaseAddress = ollama.Url }),
             LoggerFactory.Create(b => b.AddProvider(logs)).CreateLogger<NodeAgent>());
         using var stop = new CancellationTokenSource();
         var run = agent.RunAsync(stop.Token);
