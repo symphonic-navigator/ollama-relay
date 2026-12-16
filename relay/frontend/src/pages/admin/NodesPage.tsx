@@ -81,8 +81,8 @@ function NodeCard({ node, onChange, onToken }: { node: NodeInfo; onChange: () =>
           {node.agentVersion ?? "–"}
         </div>
         <div>
-          <span className="text-slate-500">Ollama </span>
-          {node.ollamaVersion ?? "–"}
+          <span className="text-slate-500">Backend </span>
+          {node.backend === "llmster" ? "llmster" : `Ollama ${node.ollamaVersion ?? "–"}`}
           {node.online && node.ollamaReachable === false && <span className="ml-1 text-red-400">(unreachable)</span>}
         </div>
         <div>

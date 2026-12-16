@@ -8,7 +8,7 @@ namespace OllamaRelay.Node;
 /// <summary>
 /// Keeps one outbound WebSocket to the relay alive and serves multiplexed inference streams over it.
 /// </summary>
-public sealed class NodeAgent(NodeOptions options, OllamaClient ollama, ILogger<NodeAgent> logger)
+public sealed class NodeAgent(NodeOptions options, IInferenceBackend backend, ILogger<NodeAgent> logger)
 {
     public static readonly string AgentVersion =
         typeof(NodeAgent).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -162,7 +162,7 @@ public sealed class NodeAgent(NodeOptions options, OllamaClient ollama, ILogger<
     {
         while (!token.IsCancellationRequested)
         {
-            var status = await ollama.GetStatusAsync(_streams.Count, token).ConfigureAwait(false);
+            var status = await backend.GetStatusAsync(_streams.Count, token).ConfigureAwait(false);
             await socket.SendAsync(ProtocolJson.ToFrame(FrameType.Heartbeat, 0, status), token).ConfigureAwait(false);
             await Task.Delay(interval, token).ConfigureAwait(false);
         }
@@ -226,7 +226,7 @@ public sealed class NodeAgent(NodeOptions options, OllamaClient ollama, ILogger<
             return;
         }
 
-        var stream = new NodeStream(frame.StreamId, head, socket, ollama, logger, options.MaxRequestBodyBytes, token);
+        var stream = new NodeStream(frame.StreamId, head, socket, backend, logger, options.MaxRequestBodyBytes, token);
         if (!_streams.TryAdd(frame.StreamId, stream))
         {
             stream.Dispose();

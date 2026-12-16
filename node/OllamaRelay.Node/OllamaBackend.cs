@@ -5,12 +5,18 @@ using OllamaRelay.Protocol;
 
 namespace OllamaRelay.Node;
 
-/// <summary>Talks to the local Ollama for status calls. Inference calls go through <see cref="NodeStream"/>.</summary>
-public sealed class OllamaClient(HttpClient http)
+/// <summary>
+/// Ollama as the node's backend. Relay calls are forwarded as they are: Ollama speaks both dialects natively.
+/// </summary>
+public sealed class OllamaBackend(HttpClient http) : IInferenceBackend
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public HttpClient Http => http;
+    public string Kind => BackendKinds.Ollama;
+
+    public Task<HttpResponseMessage> SendAsync(string method, string path, string? contentType, byte[] body,
+        CancellationToken cancellationToken) =>
+        BackendHttp.ForwardAsync(http, method, path, contentType, body, cancellationToken);
 
     public async Task<HeartbeatMessage> GetStatusAsync(int activeStreams, CancellationToken cancellationToken)
     {
@@ -33,12 +39,12 @@ public sealed class OllamaClient(HttpClient http)
                 .Select(m => new LoadedModel(m.Name!, m.Size, m.SizeVram, m.ExpiresAt, m.ContextLength))
                 .ToList();
 
-            return new HeartbeatMessage(version?.Version, true, models, loaded, activeStreams, HostStatsReader.Read());
+            return new HeartbeatMessage(version?.Version, true, models, loaded, activeStreams, HostStatsReader.Read(), Kind);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException
                                        && !cancellationToken.IsCancellationRequested)
         {
-            return new HeartbeatMessage(null, false, [], [], activeStreams, HostStatsReader.Read());
+            return new HeartbeatMessage(null, false, [], [], activeStreams, HostStatsReader.Read(), Kind);
         }
     }
 

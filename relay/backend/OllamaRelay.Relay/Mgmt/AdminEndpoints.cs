@@ -56,6 +56,7 @@ public static class AdminEndpoints
                         agentVersion = c?.AgentVersion ?? n.LastAgentVersion,
                         ollamaVersion = hb?.OllamaVersion ?? n.LastOllamaVersion,
                         ollamaReachable = hb?.OllamaReachable,
+                        backend = hb?.Backend ?? n.LastBackend ?? "ollama",
                         activeLeases = c?.ActiveLeases ?? 0,
                         host = hb?.Host,
                         loaded = (hb?.Loaded ?? []).Select(m => new

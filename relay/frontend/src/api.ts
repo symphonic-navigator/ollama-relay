@@ -134,6 +134,7 @@ export type NodeInfo = {
   agentVersion: string | null;
   ollamaVersion: string | null;
   ollamaReachable: boolean | null;
+  backend: string;
   activeLeases: number;
   host: { cpuCount: number; loadAverage1: number | null; memoryTotalBytes: number | null; memoryAvailableBytes: number | null } | null;
   loaded: { name: string; aliases: string[]; size: number; sizeVram: number; expiresAt: string | null; contextLength: number | null }[];

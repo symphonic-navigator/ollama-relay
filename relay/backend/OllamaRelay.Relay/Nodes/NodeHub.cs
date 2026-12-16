@@ -234,7 +234,8 @@ public sealed class NodeHub(
     {
         var update = Builders<NodeDoc>.Update
             .Set(n => n.LastSeenAt, DateTime.UtcNow)
-            .Set(n => n.LastOllamaVersion, heartbeat.OllamaVersion);
+            .Set(n => n.LastOllamaVersion, heartbeat.OllamaVersion)
+            .Set(n => n.LastBackend, Truncate(heartbeat.Backend, 20));
         if (modelsChanged && heartbeat.OllamaReachable)
         {
             update = update.Set(n => n.ReportedModels, heartbeat.Models.Take(500).Select(m => new ReportedModel

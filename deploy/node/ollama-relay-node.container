@@ -11,7 +11,7 @@ After=network-online.target
 Image=ghcr.io/symphonic-navigator/ollama-relay-node:latest
 # Picked up by podman-auto-update.timer.
 AutoUpdate=registry
-# Reaches Ollama on 127.0.0.1:11434 without exposing it; the agent opens no port.
+# Reaches Ollama (127.0.0.1:11434) or llmster (127.0.0.1:1234) without exposing it; the agent opens no port.
 Network=host
 EnvironmentFile=%h/.config/ollama-relay-node/node.env
 ReadOnly=true

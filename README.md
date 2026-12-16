@@ -1,8 +1,9 @@
 # ollama-relay
 
-Share the Ollama in your homelab with a few friends, without opening a port at home and without a VPN.
+Share the Ollama (or LM Studio's llmster) in your homelab with a few friends, without opening a port at home and
+without a VPN.
 
-`ollama-relay` is a small relay on a public VPS. Inference nodes next to Ollama dial **out** to the relay
+`ollama-relay` is a small relay on a public VPS. Inference nodes next to Ollama or llmster dial **out** to the relay
 over a WebSocket. Friends talk to the relay with any Ollama or OpenAI client and an API key. You decide who
 may use which model on which node, and you see load and usage.
 
@@ -20,7 +21,7 @@ may use which model on which node, and you see load and usage.
         |
  +------------------------------+
  | node agent (homelab)         |----> Ollama on 127.0.0.1:11434
- +------------------------------+
+ +------------------------------+      or llmster on 127.0.0.1:1234
 ```
 
 This is a homelab tool for a handful of people, not a product. It aims to be simple wherever that does not
@@ -34,6 +35,9 @@ cost security.
   The same alias on several nodes forms a pool the relay routes across.
 - **Both dialects.** Ollama native (`/api/*`) and OpenAI compatible (`/v1/*`), streaming included.
   Clients only ever see aliases.
+- **Ollama or llmster per node.** A node serves either Ollama or llmster, LM Studio's headless daemon. An
+  llmster node emulates Ollama's native API, so clients cannot tell the two apart and one alias can pool nodes
+  of both kinds. See [llmster nodes](#llmster-nodes).
 - **Invite only.** The admin creates invite links; users pick their own username and password and create
   as many API keys as they like.
 - **Load and usage.** Live view of nodes, loaded models and running streams; usage per user, model and node
@@ -55,7 +59,7 @@ relay/frontend/   React + Vite + Tailwind SPA, served by the relay
 relay/Dockerfile  one image: backend plus built frontend
 node/             headless node agent (.NET worker) + Dockerfile
 shared/           wire protocol library used by relay and node
-tests/            unit tests and integration tests (relay + node + fake Ollama + MongoDB)
+tests/            unit tests and integration tests (relay + node + fake Ollama / llmster + MongoDB)
 deploy/           compose files, .env examples and a Podman Quadlet unit for relay and node
 docs/             PROTOCOL.md (relay ⇄ node wire protocol), project-brief.md (original design brief)
 ```
@@ -116,7 +120,7 @@ forces a password change at the next login. The action is written to the audit l
 ## Running a node (homelab, Docker or Podman)
 
 1. In the relay UI go to **Nodes → Add a node**. The relay shows the node token **once**.
-2. On the machine with Ollama, put `deploy/node/compose.yaml` and a `.env` next to each other:
+2. On the machine with Ollama (for llmster see [llmster nodes](#llmster-nodes)), put `deploy/node/compose.yaml` and a `.env` next to each other:
 
    ```sh
    RELAY_URL=wss://relay.example.net/node/connect
@@ -161,6 +165,53 @@ That is why host networking is the recommended setup.
 `RELAY_URL` must be `wss://`. Plain `ws://` is only accepted with `RELAY_ALLOW_INSECURE=true`, for local
 development.
 
+### llmster nodes
+
+[llmster](https://lmstudio.ai/blog/0.4.0) is LM Studio's daemon without a GUI (LM Studio 0.4 or newer; start it
+with `lms daemon up` and `lms server start`). To serve it instead of Ollama, set in the node's `.env`:
+
+```sh
+BACKEND=llmster
+LLMSTER_URL=http://127.0.0.1:1234      # the default
+LLMSTER_API_TOKEN=…                    # only if "Require Authentication" is on in LM Studio
+```
+
+The node reports the models from LM Studio's `GET /api/v1/models` (LLMs and embedding models, under their LM
+Studio key such as `google/gemma-4-26b-a4b`), so publishing and granting work as for Ollama. In the node list
+the admin UI shows the backend.
+
+**How the Ollama API is emulated.** Ollama's native API is not OpenAI's plus some metadata: it streams NDJSON
+instead of server-sent events, puts sampling parameters in `options`, sends images as bare base64, tool call
+arguments as objects and timings in nanoseconds. llmster only speaks OpenAI's (and Anthropic's) API. So the
+node translates:
+
+| Client calls | Node calls llmster | Notes |
+|---|---|---|
+| `POST /api/chat` | `POST /v1/chat/completions` | Images become data URLs, tool calls and tool results get ids, streamed tool call fragments are joined, `reasoning_content` becomes `thinking` (dropped with `think: false`). |
+| `POST /api/generate` | `POST /v1/chat/completions` | `system` and `prompt` become two messages. With `raw: true`: `POST /v1/completions`. |
+| `POST /api/embed`, `/api/embeddings` | `POST /v1/embeddings` | |
+| `POST /api/show` | `GET /api/v1/models` | Family, quantization, parameter size, context length and capabilities (`completion`, `tools`, `vision`, `thinking`, `embedding`). |
+| `/v1/*` | the same path | Passed through as with Ollama. |
+
+`options.temperature`, `top_p`, `top_k`, `min_p`, `seed`, `stop`, `presence_penalty`, `frequency_penalty` and
+`repeat_penalty` are passed on, `options.num_predict` becomes `max_tokens`, and `format` (`"json"` or a JSON
+schema) becomes a `json_schema` response format.
+
+Limits of the emulation:
+
+- **Context length and other load options** (`options.num_ctx`, `num_gpu`, …) have no effect. LM Studio fixes
+  them when it loads a model: set them in LM Studio or with `lms load --context-length`.
+- `keep_alive`, `template`, `context` and `suffix` are ignored. LM Studio's own idle TTL applies (JIT loaded
+  models: 60 minutes by default).
+- A call with an empty prompt or no messages (Ollama's "load this model") is answered at once with
+  `done_reason: "load"`; llmster loads the model on the first real call.
+- `total_duration`, `prompt_eval_duration` and `eval_duration` are measured on the node, `load_duration` is 0.
+  Token counts come from llmster's usage report.
+- `/api/version` and `/api/ps` are built by the relay as for any node; llmster's own version is not reported.
+
+The node's allowlist is the same as for Ollama: an llmster node never loads, unloads or downloads models on the
+relay's behalf.
+
 ## Connecting clients
 
 Every user creates API keys under **API keys** (shown once, format `orl_…`).
@@ -190,7 +241,7 @@ Behaviour worth knowing:
   can be counted. Clients receive that chunk too.
 - When all nodes for a model are busy, requests wait up to `QUEUE_TIMEOUT_SECONDS` (default 30) and then get
   `503` with `Retry-After`. Each user can run `USER_MAX_CONCURRENT_STREAMS` (default 4) requests at once.
-- When a client disconnects, the relay cancels the call on the node, which aborts the call to Ollama.
+- When a client disconnects, the relay cancels the call on the node, which aborts the call to Ollama or llmster.
 - Revoking a key or disabling a user stops their running requests immediately.
 
 ## Privacy and security notes
@@ -198,7 +249,8 @@ Behaviour worth knowing:
 - **The relay sees content in transit.** Prompts and completions pass through the relay's memory in clear
   text, as with any HTTPS reverse proxy. Standard clients cannot do end-to-end encryption to the node.
   The relay never writes content to disk, logs, the database or error reports.
-- **Leave `OLLAMA_DEBUG` off on nodes.** With it on, Ollama logs prompts itself.
+- **Leave `OLLAMA_DEBUG` off on nodes.** With it on, Ollama logs prompts itself. The same goes for verbose
+  request logging in LM Studio on llmster nodes.
 - Stored data: accounts, API key and token *hashes*, publications, grants, usage metadata (user, key,
   node, model, endpoint, timings, token counts, outcome) and an audit log. Raw usage records expire after
   30 days; daily totals are kept. IP addresses are not stored; failed logins go to stdout with the source IP.
@@ -236,7 +288,7 @@ RELAY_URL=ws://localhost:8080 RELAY_ALLOW_INSECURE=true NODE_TOKEN=orn_… \
   dotnet run --project node/OllamaRelay.Node
 ```
 
-The integration tests run the real relay, the real node agent and a fake Ollama over real sockets with a
+The integration tests run the real relay, the real node agent and a fake Ollama (and a fake llmster) over real sockets with a
 real MongoDB. They cover streaming in both dialects, alias rewriting both ways, both allowlists, cancel
 propagation, queue timeout, node reconnect, immediate revocation and the no-content canary.
 

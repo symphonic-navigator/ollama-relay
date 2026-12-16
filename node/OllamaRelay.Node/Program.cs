@@ -11,22 +11,28 @@ builder.Logging.AddFilter("System.Net.Http", LogLevel.Warning);
 
 var options = NodeOptions.FromConfiguration(builder.Configuration);
 builder.Services.AddSingleton(options);
-builder.Services.AddSingleton(_ => new OllamaClient(new HttpClient(new SocketsHttpHandler
+builder.Services.AddSingleton<IInferenceBackend>(_ =>
 {
-    PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-    ConnectTimeout = TimeSpan.FromSeconds(5),
-})
-{
-    BaseAddress = options.OllamaUrl,
-    Timeout = Timeout.InfiniteTimeSpan,
-}));
+    var http = new HttpClient(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        ConnectTimeout = TimeSpan.FromSeconds(5),
+    })
+    {
+        BaseAddress = options.BackendUrl,
+        Timeout = Timeout.InfiniteTimeSpan,
+    };
+    return options.Backend == BackendKinds.Llmster
+        ? new LlmsterBackend(http, options.LlmsterApiToken)
+        : new OllamaBackend(http);
+});
 builder.Services.AddSingleton<NodeAgent>();
 builder.Services.AddHostedService<NodeWorker>();
 
 var host = builder.Build();
 host.Services.GetRequiredService<ILogger<NodeAgent>>()
-    .LogInformation("ollama-relay node {Version}, relay {Relay}, ollama {Ollama}", NodeAgent.AgentVersion,
-        options.RelayUrl.GetLeftPart(UriPartial.Path), options.OllamaUrl);
+    .LogInformation("ollama-relay node {Version}, relay {Relay}, backend {Backend} at {BackendUrl}",
+        NodeAgent.AgentVersion, options.RelayUrl.GetLeftPart(UriPartial.Path), options.Backend, options.BackendUrl);
 host.Run();
 
 internal sealed class NodeWorker(NodeAgent agent) : BackgroundService

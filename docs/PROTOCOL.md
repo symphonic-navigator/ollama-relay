@@ -73,12 +73,21 @@ Cancel reasons and error codes are fixed identifiers. They never carry free text
       "expiresAt": "…", "contextLength": 8192 }
   ],
   "activeStreams": 1,
+  "backend": "ollama",
   "host": { "cpuCount": 32, "loadAverage1": 1.2, "memoryTotalBytes": 0, "memoryAvailableBytes": 0 }
 }
 ```
 
-`models` comes from Ollama's `GET /api/tags`, `loaded` from `GET /api/ps`. If Ollama does not answer,
-`ollamaReachable` is false and both lists are empty. `host` is optional.
+`backend` is `ollama` or `llmster`; agents before it was added leave it out, which means `ollama`.
+`ollamaVersion` and `ollamaReachable` describe the backend whatever its kind (the names stay for compatibility).
+
+- **ollama:** `models` comes from Ollama's `GET /api/tags`, `loaded` from `GET /api/ps`, `ollamaVersion` from
+  `GET /api/version`.
+- **llmster:** `models` and `loaded` come from LM Studio's `GET /api/v1/models` (types `llm` and `embedding`;
+  a model is loaded when it has loaded instances). `ollamaVersion` is absent, `sizeVram` is 0 and `expiresAt`
+  is absent, since LM Studio does not report them.
+
+If the backend does not answer, `ollamaReachable` is false and both lists are empty. `host` is optional.
 
 ## Streams
 
@@ -88,26 +97,27 @@ Stream ids are chosen by the relay, unique per connection, and never reused on t
 relay                                   node
   | RequestHead (method, path)  ------->  |  allowlist check
   | RequestBody … RequestBody  -------->  |  buffered in memory
-  | RequestEnd  ----------------------->  |  HTTP call to OLLAMA_URL + path
-  |  <-------------------  ResponseHead   |  status and content type from Ollama
-  |  <-------------------  ResponseBody   |  as Ollama produces bytes
+  | RequestEnd  ----------------------->  |  HTTP call to the backend
+  |  <-------------------  ResponseHead   |  status and content type from the backend
+  |  <-------------------  ResponseBody   |  as the backend produces bytes
   |  <-------------------  ResponseEnd    |
 ```
 
 - If the method and path are not on the node's allowlist, the node answers **Error** `not_allowed` right
   after RequestHead and ignores the rest of that stream.
-- If Ollama cannot be reached, the node answers **Error** `upstream_unreachable` instead of ResponseHead.
+- If the backend cannot be reached, the node answers **Error** `upstream_unreachable` instead of ResponseHead.
 - If the upstream connection breaks after ResponseHead, the node sends **Error** `upstream_failed`.
 - Upstream error bodies (status ≥ 400) are passed through as ResponseBody like any other body. Neither side
   logs them.
-- **Cancel** from the relay makes the node abort its HTTP call to Ollama at once, so the GPU stops working
+- **Cancel** from the relay makes the node abort its HTTP call to the backend at once, so the GPU stops working
   for a client that left. The node sends nothing more on that stream.
 - When the socket drops, both sides fail all open streams. The relay ends affected client responses with an
   error; there is no retry on another node.
 
 ### Node allowlist
 
-The node only ever calls its fixed `OLLAMA_URL`, and only these exact method and path pairs:
+The node only ever calls its fixed backend URL (`OLLAMA_URL` or `LLMSTER_URL`), and only accepts these exact
+method and path pairs from the relay:
 
 ```
 POST /api/chat            POST /v1/chat/completions
@@ -120,6 +130,11 @@ POST /api/show
 Query strings, fragments, percent encoding, dot segments, double slashes and absolute URLs are refused.
 This list duplicates the relay's on purpose: a compromised relay cannot reach `pull`, `delete`, `create`,
 `push`, `copy` or any other host.
+
+An **llmster** node accepts the same pairs. It forwards `/v1/*` as they are and answers the `/api/*` calls by
+translating them to `POST /v1/chat/completions`, `/v1/completions` or `/v1/embeddings`, plus
+`GET /api/v1/models` for `/api/show` and heartbeats. It never calls LM Studio's load, unload or download
+endpoints. The translation is described in the README under "llmster nodes".
 
 ## Flow control
 

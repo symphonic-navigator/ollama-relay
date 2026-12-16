@@ -88,6 +88,9 @@ public sealed class NodeDoc
 
     public DateTime? LastSeenAt { get; set; }
     public string? LastOllamaVersion { get; set; }
+
+    /// <summary>Backend kind the node last reported: <c>ollama</c> or <c>llmster</c>. Null for older agents.</summary>
+    public string? LastBackend { get; set; }
     public string? LastAgentVersion { get; set; }
 }
 
