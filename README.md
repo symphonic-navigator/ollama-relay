@@ -132,7 +132,7 @@ forces a password change at the next login. The action is written to the audit l
    ```
 
 **Rootless Podman as a systemd user service (Quadlet):** `deploy/node/ollama-relay-node.container` starts the
-agent at boot and keeps it on the latest image.
+agent at boot and keeps it on the latest release.
 
 ```sh
 mkdir -p ~/.config/ollama-relay-node ~/.config/containers/systemd
@@ -142,7 +142,7 @@ cp deploy/node/ollama-relay-node.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user start ollama-relay-node
 sudo loginctl enable-linger "$USER"                     # run without a login session
-systemctl --user enable --now podman-auto-update.timer  # pull new :latest images nightly
+systemctl --user enable --now podman-auto-update.timer  # pull the newest release (:latest) nightly
 journalctl --user -u ollama-relay-node -f
 ```
 
@@ -242,7 +242,20 @@ propagation, queue timeout, node reconnect, immediate revocation and the no-cont
 
 CI (`.github/workflows/ci.yml`) builds and tests every push and pull request, and publishes multi-arch
 images (`linux/amd64`, `linux/arm64`) to `ghcr.io/symphonic-navigator/ollama-relay` and
-`ghcr.io/symphonic-navigator/ollama-relay-node` from the default branch and from `v*` tags. Both builds also move `:latest`, so `latest` is always the newest build.
+`ghcr.io/symphonic-navigator/ollama-relay-node`:
+
+| Trigger | Image tags |
+| --- | --- |
+| Push to `master` | `:edge`, `:sha-<short>` |
+| Release tag `v1.2.3` | `:1.2.3`, `:1.2`, `:1`, `:latest`, `:sha-<short>` |
+| Pre-release tag `v1.2.3-rc.1` | `:1.2.3-rc.1`, `:sha-<short>` |
+
+`:latest` is always the newest release, never an unreleased build. Image tags carry no `v` prefix.
+To release, bump `<Version>` in `Directory.Build.props`, merge, then tag the merge commit:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
 
 The relay ⇄ node wire protocol is specified in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
